@@ -1,7 +1,7 @@
 [project]
 name = "tap-ladder"
-version = "0.1.0"
-description = "Singer tap for the Ladder Data API (in-home sales conversations), built with the Meltano Singer SDK."
+version = "0.2.0"
+description = "Singer tap for the Ladder Data API (in-home sales conversations and estimate review results), built with the Meltano Singer SDK."
 authors = [ { name = "Vertex Service Partners", email = "data@vertexservicepartners.com" } ]
 requires-python = ">=3.10"
 readme = "README.md"

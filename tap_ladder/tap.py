@@ -65,6 +65,7 @@ class TapLadder(Tap):
         return [
             streams.ConversationsStream(self),
             streams.TranscriptsStream(self),
+            *(stream(self) for stream in streams.ESTIMATE_REVIEW_STREAMS),
         ]
 
 
