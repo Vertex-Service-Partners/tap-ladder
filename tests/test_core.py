@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from singer_sdk.testing import get_tap_test_class
 
 from tap_ladder.client import LadderStream
-from tap_ladder.streams import ConversationsStream, TranscriptsStream
+from tap_ladder.streams import ESTIMATE_REVIEW_STREAMS, ConversationsStream, TranscriptsStream
 from tap_ladder.tap import TapLadder
 
 API_KEY = os.environ.get("TAP_LADDER_API_KEY")
@@ -172,3 +172,67 @@ def test_transcript_requests_do_not_send_api_key() -> None:
     assert not isinstance(child, LadderStream)
     assert "Api-Key" not in child.http_headers
     assert "Api-Key" not in getattr(child.authenticator, "auth_headers", {})
+
+
+# --- estimate review lists -------------------------------------------------
+
+ESTIMATE_REVIEW_LISTS = {
+    "estimate_review_results",
+    "deviations",
+    "deviations_with_validated_value",
+    "deviation_line_items",
+    "deviation_occurrences",
+    "artifact_diffs",
+    "artifact_diff_items",
+    "validated_diff_items_with_deviations",
+    "coverage_project_snapshots",
+    "p2p_results",
+    "wow_results",
+    "wow_recommendation_items",
+}
+
+
+def test_all_estimate_review_lists_are_streams() -> None:
+    tap = _tap()
+    assert {s.name for s in ESTIMATE_REVIEW_STREAMS} == ESTIMATE_REVIEW_LISTS
+    for name in ESTIMATE_REVIEW_LISTS:
+        stream = tap.streams[name]
+        assert stream.path == f"/api/v1/estimate-review/{name}"
+        assert tuple(stream.primary_keys) == ("id",)
+        assert "id" not in stream.schema.get("required", [])
+
+
+def test_estimate_review_lists_are_full_reloads() -> None:
+    """Ladder edits and removes rows; a bookmark would silently keep stale ones."""
+    tap = _tap()
+    for name in ESTIMATE_REVIEW_LISTS:
+        stream = tap.streams[name]
+        assert stream.replication_key is None
+        assert stream.replication_method == "FULL_TABLE"
+
+
+def test_estimate_review_lists_are_opt_in() -> None:
+    """Off unless a catalog or Meltano select names them (Meltano's default is all)."""
+    tap = _tap()
+    for name in ESTIMATE_REVIEW_LISTS:
+        assert not tap.streams[name].selected
+    assert tap.streams["conversations"].selected
+    assert tap.streams["transcripts"].selected
+
+
+def test_estimate_review_url_params() -> None:
+    stream = _tap().streams["deviations"]
+    assert stream.get_url_params(None, None) == {"size": 1000}
+    assert stream.get_url_params(None, "a+b/c=") == {"size": 1000, "cursor": "a+b/c="}
+
+
+def test_estimate_review_nested_json_passes_through() -> None:
+    """Nested payloads have no enumerated properties, so nothing is dropped."""
+    props = _tap().streams["p2p_results"].schema["properties"]
+    assert "properties" not in props["result_payload"]
+    assert set(props["result_payload"]["type"]) == {"object", "array", "null"}
+
+
+def test_wow_results_has_no_token_columns() -> None:
+    props = _tap().streams["wow_results"].schema["properties"]
+    assert not {"selection_token", "approval_token", "reviewed_by_workos_user_id"} & set(props)

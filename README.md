@@ -4,7 +4,8 @@ A [Singer](https://www.singer.io/) tap for the [Ladder](https://ladderai.com) Da
 API, built with the [Meltano Singer SDK](https://sdk.meltano.com).
 
 Ladder records in-home sales conversations. This tap lands each conversation's
-metadata and its final transcript in the Vertex warehouse.
+metadata and its final transcript in the Vertex warehouse, plus the results of
+Ladder's estimate review system (formerly Maive).
 
 ## Streams
 
@@ -27,6 +28,48 @@ metadata and its final transcript in the Vertex warehouse.
   them, and the transcript download does not send the `Api-Key` header.
 * Rep / CRM / customer / address fields are the capture-time snapshot and do not
   follow later CRM edits. They contain customer PII, as do transcripts.
+
+### Estimate review lists
+
+Twelve more streams read `GET /api/v1/estimate-review/<name>`, one per table or
+view in Ladder's `external_metrics` schema. They replace the nightly Postgres
+export into `ARCH_RAW.MAIVE_POSTGRES_RAW` (Ladder is closing direct database
+access).
+
+| Stream | A row is |
+|---|---|
+| `estimate_review_results` | one estimate review |
+| `deviations` | one difference between the conversation and the estimate |
+| `deviations_with_validated_value` | a deviation with its confirmed revenue change |
+| `deviation_line_items` | the predicted line item for a deviation |
+| `deviation_occurrences` | a moment in a recording where a deviation came up |
+| `artifact_diffs` | one comparison of a later estimate, change order or purchase order |
+| `artifact_diff_items` | one line item added or removed in a comparison |
+| `validated_diff_items_with_deviations` | a line item that confirmed a deviation |
+| `coverage_project_snapshots` | which records a project has: sold estimate, recording, cooldown form |
+| `p2p_results` | one Pitch to Production summary |
+| `wow_results` | one Wow gift recommendation, with its selection and approval |
+| `wow_recommendation_items` | one gift option in a recommendation |
+
+* **Full reload, every run.** Ladder changes, replaces and removes rows and
+  offers no "changed since" filter, so these streams have no replication key.
+  Run them with a loader that **overwrites** the table
+  (`target-snowflake` `load_method: overwrite`); an upsert keeps removed rows
+  forever, which is what the Postgres export did.
+* **Run them in their own pipeline.** `load_method` applies to the whole run, so
+  they cannot share one with `conversations` (incremental, upsert). The streams
+  are off by default, but Meltano's default select (`*.*`) turns everything on:
+  give every pipeline an explicit `select`.
+* Primary key is `id` on every list. All twelve are about 151,000 rows in about
+  160 requests (page size 1,000, the API maximum) and take under a minute.
+* Differences from the Postgres tables: `wow_results` has no `selection_token`,
+  `approval_token` or `reviewed_by_workos_user_id`;
+  `validated_diff_items_with_deviations` gains an `id` (the row's `id` in
+  `artifact_diff_items`). Arrays and JSON columns arrive as nested JSON and land
+  as VARIANT.
+* A field Ladder adds later is dropped until it is added to the stream's schema
+  in `tap_ladder/streams/estimate_review.py`.
+* `wow_results` holds customer billing names and addresses (PII).
 
 ## Configuration
 
